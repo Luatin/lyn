@@ -5,10 +5,12 @@ import { Image } from "expo-image";
 import { useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { ActivityIndicator, Alert, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type StyleProp, type ViewStyle } from "react-native";
+import { useFocusEffect } from "@react-navigation/native";
 import Animated, { LinearTransition, interpolate, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withSpring, withTiming } from "react-native-reanimated";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useAuth } from "@/features/auth";
+import { floatingCaptureService } from "@/features/floating-capture";
 import { ApiError } from "@/shared/api";
 import { fontFamily, palette, panelShadow, radius } from "@/shared/theme";
 import { useReduceMotionEnabled } from "@/shared/useReduceMotionEnabled";
@@ -130,6 +132,33 @@ export function DetectionModeScreen({ mode }: { mode: DetectionMode }) {
   const hasPayload = useMemo(() => Boolean(trimmedText) || textFiles.length > 0 || audioFiles.length > 0 || imageFiles.length > 0 || videoFiles.length > 0, [audioFiles.length, imageFiles.length, textFiles.length, trimmedText, videoFiles.length]);
   const payloadCount = useMemo(() => (trimmedText ? 1 : 0) + textFiles.length + audioFiles.length + imageFiles.length + videoFiles.length, [audioFiles.length, imageFiles.length, textFiles.length, trimmedText, videoFiles.length]);
   const supported = useMemo(() => [config.fields.text && "文本", config.fields.textFiles && "文档", config.fields.image && "图片", config.fields.video && "视频", config.fields.audio && "音频"].filter(Boolean) as string[], [config.fields]);
+
+  const consumeFloatingCapture = useCallback(async () => {
+    if (!config.fields.image) {
+      return;
+    }
+
+    const captured = await floatingCaptureService.consumePendingCapture();
+    if (!captured) {
+      return;
+    }
+
+    setImageFiles((prev) => {
+      if (prev.some((item) => item.uri === captured.uri)) {
+        return prev;
+      }
+
+      return [...prev, { ...captured, key: nextKey() }];
+    });
+
+    Alert.alert("截图已带回", "已将悬浮截图加入图片素材，你可以继续补充内容后手动开始检测。");
+  }, [config.fields.image]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void consumeFloatingCapture();
+    }, [consumeFloatingCapture])
+  );
 
   const sectionActions = useMemo(() => ({
     textFiles: config.fields.textFiles ? [{ key: "doc-more", icon: "plus", label: "加文档", onPress: () => void pickDocumentsForSlot("text", setTextFiles) }] : [],
