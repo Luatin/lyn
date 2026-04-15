@@ -1,4 +1,4 @@
-﻿"""检测路由：提交、轮询任务、历史记录、详情。"""
+"""检测路由：提交、轮询任务、历史记录、详情。"""
 from __future__ import annotations
 
 import uuid
@@ -8,11 +8,16 @@ from sqlalchemy.orm import Session
 from starlette.datastructures import UploadFile
 
 from app.api.deps import get_current_user
+from app.domain.detection import result_repository
 from app.domain.detection import service as detection_service
 from app.domain.detection.kinds import UploadKind
 from app.domain.user.entity import User
 from app.shared.core.config import settings
 from app.shared.db.session import get_db
+from app.shared.schemas.detection_results import (
+    DetectionHistoryItemResponse as DetectionResultHistoryItemResponse,
+)
+from app.shared.schemas.detection_results import DetectionResultResponse
 from app.shared.schemas.detections import (
     DetectionHistoryItemResponse,
     DetectionJobResponse,
@@ -159,3 +164,55 @@ def rerun_submission(
     background_tasks.add_task(detection_service.process_job_in_new_session, job.id)
     detail = detection_service.get_job_detail(db, user_id=current.id, job_id=job.id)
     return DetectionJobResponse.model_validate(detail)
+
+
+@router.get("/history", response_model=list[DetectionResultHistoryItemResponse])
+def list_detection_result_history(
+    db: Session = Depends(get_db),
+    current: User = Depends(get_current_user),
+) -> list[DetectionResultHistoryItemResponse]:
+    items = result_repository.list_results_for_user(db, user_id=current.id, limit=30)
+    return [
+        DetectionResultHistoryItemResponse(
+            id=result.id,
+            submission_id=submission.id,
+            created_at=result.created_at,
+            status=result.status,
+            risk_level=result.risk_level,
+            fraud_type=result.fraud_type,
+            summary=result.summary,
+        )
+        for result, submission in items
+    ]
+
+
+@router.get("/{submission_id}/result", response_model=DetectionResultResponse)
+def get_detection_result(
+    submission_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current: User = Depends(get_current_user),
+) -> DetectionResultResponse:
+    row = result_repository.get_result_for_submission(
+        db,
+        submission_id=submission_id,
+        user_id=current.id,
+    )
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Detection result not found")
+
+    result, submission = row
+    return DetectionResultResponse(
+        id=result.id,
+        submission_id=submission.id,
+        status=result.status,
+        risk_level=result.risk_level,
+        fraud_type=result.fraud_type,
+        summary=result.summary,
+        risk_score=result.risk_score,
+        risk_labels=list(result.risk_labels or []),
+        skills_triggered=list(result.skills_triggered or []),
+        evidence=list(result.evidence or []),
+        recommendations=list(result.recommendations or []),
+        result_detail=result.result_detail,
+        created_at=result.created_at,
+    )

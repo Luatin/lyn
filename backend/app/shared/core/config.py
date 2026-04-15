@@ -38,6 +38,15 @@ class Settings(BaseSettings):
     rag_embedding_api_url: str = "https://api.openai.com/v1/embeddings"
     rag_embedding_api_key: str | None = None
     rag_embedding_timeout_seconds: int = 60
+    agent_enabled: bool = True
+    agent_model: str = "qwen-plus"
+    vlm_model: str = "qwen-vl-plus"
+    dashscope_api_key: str | None = None
+    dashscope_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    ocr_provider: str = "stub"
+    reverse_image_provider: str = "baidu"
+    reverse_image_timeout_seconds: int = 20
+    agent_timeout_seconds: int = 60
 
     detection_worker_poll_seconds: int = 5
     detection_background_on_submit: bool = True

@@ -57,6 +57,24 @@ export type DetectionEvidence = {
   reason: string;
 };
 
+export type EvidenceItem = {
+  skill: string;
+  title: string;
+  detail: string;
+  severity: string;
+  source_path?: string | null;
+  extra?: Record<string, unknown>;
+};
+
+export type SkillHit = {
+  name: string;
+  status: string;
+  triggered: boolean;
+  risk_score: number;
+  summary: string;
+  labels: string[];
+};
+
 export type DetectionModuleTraceItem = {
   key: string;
   label: string;
@@ -129,12 +147,14 @@ export type DetectionResult = {
   id: string;
   submission_id: string;
   job_id: string | null;
+  status: string;
   risk_level: "low" | "medium" | "high" | string | null;
   fraud_type: string | null;
   confidence: number | null;
   is_fraud: boolean | null;
   summary: string | null;
   final_reason: string | null;
+  risk_score: number | null;
   need_manual_review: boolean;
   stage_tags: string[];
   hit_rules: string[];
@@ -144,8 +164,12 @@ export type DetectionResult = {
   retrieved_evidence: DetectionEvidence[];
   counter_evidence: DetectionEvidence[];
   advice: string[];
+  risk_labels: string[];
+  skills_triggered: SkillHit[];
+  evidence: EvidenceItem[];
+  recommendations: string[];
   llm_model: string | null;
-  result_detail: DetectionResultDetail | Record<string, unknown> | null;
+  result_detail: DetectionResultDetail | Record<string, unknown> | unknown[] | null;
   created_at: string;
   updated_at: string;
 };
@@ -183,3 +207,13 @@ export type DetectionHistoryItem = {
 };
 
 export type DetectionSubmissionDetail = DetectionHistoryItem;
+
+export type DetectionResultHistoryItem = {
+  id: string;
+  submission_id: string;
+  created_at: string;
+  status: string;
+  risk_level: string | null;
+  fraud_type: string | null;
+  summary: string | null;
+};

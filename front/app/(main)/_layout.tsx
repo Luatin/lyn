@@ -90,6 +90,7 @@ export default function MainTabsLayout() {
       <Tabs.Screen name="detect-visual" options={{ href: null, title: "图片/视频检测" }} />
       <Tabs.Screen name="detect-audio" options={{ href: null, title: "音频检测" }} />
       <Tabs.Screen name="detect-mixed" options={{ href: null, title: "混合检测" }} />
+      <Tabs.Screen name="detection-result" options={{ href: null, title: "检测结果" }} />
     </Tabs>
   );
 }

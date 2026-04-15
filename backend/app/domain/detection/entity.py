@@ -1,4 +1,4 @@
-"""???????? ORM?"""
+"""检测相关 ORM。"""
 from __future__ import annotations
 
 import uuid
@@ -116,12 +116,14 @@ class DetectionResult(Base):
         ForeignKey("detection_jobs.id", ondelete="SET NULL"),
         nullable=True,
     )
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default=sql_text("'pending'"))
     risk_level: Mapped[str | None] = mapped_column(Text, nullable=True)
     fraud_type: Mapped[str | None] = mapped_column(Text, nullable=True)
     confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
     is_fraud: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     final_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    risk_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     need_manual_review: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=sql_text("false"))
     stage_tags: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default=sql_text("'[]'::jsonb"))
     hit_rules: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default=sql_text("'[]'::jsonb"))
@@ -131,6 +133,14 @@ class DetectionResult(Base):
     retrieved_evidence: Mapped[list[dict]] = mapped_column(JSONB, nullable=False, server_default=sql_text("'[]'::jsonb"))
     counter_evidence: Mapped[list[dict]] = mapped_column(JSONB, nullable=False, server_default=sql_text("'[]'::jsonb"))
     advice: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default=sql_text("'[]'::jsonb"))
+    risk_labels: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default=sql_text("'[]'::jsonb"))
+    skills_triggered: Mapped[list[dict]] = mapped_column(
+        JSONB, nullable=False, server_default=sql_text("'[]'::jsonb")
+    )
+    evidence: Mapped[list[dict]] = mapped_column(JSONB, nullable=False, server_default=sql_text("'[]'::jsonb"))
+    recommendations: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, server_default=sql_text("'[]'::jsonb")
+    )
     llm_model: Mapped[str | None] = mapped_column(Text, nullable=True)
     result_detail: Mapped[dict | list | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(

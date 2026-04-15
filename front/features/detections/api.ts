@@ -1,7 +1,9 @@
-﻿import { request } from "@/shared/api";
+import { request } from "@/shared/api";
 
 import type {
   DetectionJob,
+  DetectionResult,
+  DetectionResultHistoryItem,
   DetectionSubmissionDetail,
   DetectionSubmitAcceptedResponse,
   PickedFile,
@@ -65,5 +67,17 @@ export const detectionsApi = {
       { method: "POST" },
       token
     );
+  },
+
+  getResult(token: string, submissionId: string) {
+    return request<DetectionResult>(`/api/detections/${submissionId}/result`, {}, token, {
+      timeoutMs: SUBMIT_TIMEOUT_MS,
+    });
+  },
+
+  getHistory(token: string) {
+    return request<DetectionResultHistoryItem[]>("/api/detections/history", {}, token, {
+      timeoutMs: SUBMIT_TIMEOUT_MS,
+    });
   },
 };

@@ -10,7 +10,9 @@ from typing import Any
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.domain.agent import service as agent_service
 from app.domain.detection import analyzer, repository as detection_repository
+from app.domain.detection import result_repository
 from app.domain.detection.entity import DetectionJob, DetectionResult, DetectionSubmission
 from app.domain.detection.kinds import UploadKind
 from app.shared.core.config import settings
@@ -202,7 +204,6 @@ def create_submission(
 
     for data, fn in file_bundles.get("text", []):
         if data:
-            suf = safe_suffix(fn, ".txt")
             text_paths.append(
                 save_upload_bytes(
                     upload_root=upload_root,
@@ -210,12 +211,11 @@ def create_submission(
                     batch_folder=batch_folder,
                     kind="text",
                     data=data,
-                    suffix=suf,
+                    suffix=safe_suffix(fn, ".txt"),
                 )
             )
     for data, fn in file_bundles.get("audio", []):
         if data:
-            suf = safe_suffix(fn, ".m4a")
             audio_paths.append(
                 save_upload_bytes(
                     upload_root=upload_root,
@@ -223,12 +223,11 @@ def create_submission(
                     batch_folder=batch_folder,
                     kind="audio",
                     data=data,
-                    suffix=suf,
+                    suffix=safe_suffix(fn, ".m4a"),
                 )
             )
     for data, fn in file_bundles.get("image", []):
         if data:
-            suf = safe_suffix(fn, ".jpg")
             image_paths.append(
                 save_upload_bytes(
                     upload_root=upload_root,
@@ -236,12 +235,11 @@ def create_submission(
                     batch_folder=batch_folder,
                     kind="image",
                     data=data,
-                    suffix=suf,
+                    suffix=safe_suffix(fn, ".jpg"),
                 )
             )
     for data, fn in file_bundles.get("video", []):
         if data:
-            suf = safe_suffix(fn, ".mp4")
             video_paths.append(
                 save_upload_bytes(
                     upload_root=upload_root,
@@ -249,7 +247,7 @@ def create_submission(
                     batch_folder=batch_folder,
                     kind="video",
                     data=data,
-                    suffix=suf,
+                    suffix=safe_suffix(fn, ".mp4"),
                 )
             )
 
@@ -314,12 +312,14 @@ def _build_result_snapshot(result: DetectionResult | None) -> dict[str, Any] | N
         "id": result.id,
         "submission_id": result.submission_id,
         "job_id": result.job_id,
+        "status": result.status,
         "risk_level": result.risk_level,
         "fraud_type": result.fraud_type,
         "confidence": result.confidence,
         "is_fraud": result.is_fraud,
         "summary": result.summary,
         "final_reason": result.final_reason,
+        "risk_score": result.risk_score,
         "need_manual_review": result.need_manual_review,
         "stage_tags": list(result.stage_tags or []),
         "hit_rules": list(result.hit_rules or []),
@@ -329,6 +329,10 @@ def _build_result_snapshot(result: DetectionResult | None) -> dict[str, Any] | N
         "retrieved_evidence": list(result.retrieved_evidence or []),
         "counter_evidence": list(result.counter_evidence or []),
         "advice": list(result.advice or []),
+        "risk_labels": list(result.risk_labels or []),
+        "skills_triggered": list(result.skills_triggered or []),
+        "evidence": list(result.evidence or []),
+        "recommendations": list(result.recommendations or []),
         "llm_model": result.llm_model,
         "result_detail": result.result_detail or {},
         "created_at": result.created_at,
@@ -344,7 +348,7 @@ def _build_submission_snapshot(
 ) -> dict[str, Any]:
     preview = _strip(submission.text_content)
     if len(preview) > 88:
-        preview = preview[:88].rstrip() + "…"
+        preview = preview[:88].rstrip() + "..."
     if not preview:
         attachment_parts: list[str] = []
         if submission.text_paths:
@@ -536,12 +540,14 @@ def _build_attachment_only_result(submission: DetectionSubmission, job: Detectio
     return DetectionResult(
         submission_id=submission.id,
         job_id=job.id,
+        status="completed",
         risk_level="low",
         fraud_type="待人工复核",
         confidence=0.12,
         is_fraud=False,
         summary="当前材料缺少可直接分析的正文。",
         final_reason="系统检测到本次提交主要为附件材料，缺少可直接进入文本 RAG 的正文内容，因此暂不输出明确诈骗类型结论，建议先补充文本摘要、OCR 结果或转人工复核。",
+        risk_score=0.12,
         need_manual_review=True,
         stage_tags=[],
         hit_rules=[],
@@ -551,6 +557,10 @@ def _build_attachment_only_result(submission: DetectionSubmission, job: Detectio
         retrieved_evidence=[],
         counter_evidence=[],
         advice=["补充文字说明、OCR 提取文本或摘要后再发起检测。"],
+        risk_labels=[],
+        skills_triggered=[],
+        evidence=[],
+        recommendations=["补充文字说明、OCR 提取文本或摘要后再发起检测。"],
         llm_model=None,
         result_detail=detail,
     )
@@ -616,12 +626,14 @@ def process_job(db: Session, job_id: uuid.UUID) -> DetectionJob:
         result_row = DetectionResult(
             submission_id=submission.id,
             job_id=job.id,
+            status="completed",
             risk_level=result_payload["risk_level"],
             fraud_type=result_payload["fraud_type"],
             confidence=result_payload["confidence"],
             is_fraud=result_payload["is_fraud"],
             summary=result_payload["summary"],
             final_reason=result_payload["final_reason"],
+            risk_score=result_payload["confidence"],
             need_manual_review=result_payload["need_manual_review"],
             stage_tags=result_payload["stage_tags"],
             hit_rules=result_payload["hit_rules"],
@@ -631,6 +643,10 @@ def process_job(db: Session, job_id: uuid.UUID) -> DetectionJob:
             retrieved_evidence=result_payload["retrieved_evidence"],
             counter_evidence=result_payload["counter_evidence"],
             advice=result_payload["advice"],
+            risk_labels=[],
+            skills_triggered=[],
+            evidence=[],
+            recommendations=result_payload["advice"],
             llm_model=analysis.llm_model,
             result_detail=result_payload["result_detail"],
         )
@@ -692,3 +708,34 @@ def process_next_pending_job() -> DetectionJob | None:
         return process_job(db, job.id)
     finally:
         db.close()
+
+
+def analyze_submission(db: Session, submission: DetectionSubmission) -> DetectionResult:
+    result = result_repository.get_or_create_result(
+        db,
+        submission_id=submission.id,
+        status="processing",
+    )
+    result.status = "processing"
+    result_repository.save_result(db, result)
+
+    try:
+        analysis = agent_service.analyze_submission(submission)
+        result.status = str(analysis.get("status") or "completed")
+        result.risk_level = analysis.get("risk_level")
+        result.fraud_type = analysis.get("fraud_type")
+        result.summary = analysis.get("summary")
+        result.risk_score = analysis.get("risk_score")
+        result.risk_labels = list(analysis.get("risk_labels") or [])
+        result.skills_triggered = list(analysis.get("skills_triggered") or [])
+        result.evidence = list(analysis.get("evidence") or [])
+        result.recommendations = list(analysis.get("recommendations") or [])
+        result.result_detail = analysis.get("result_detail")
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Detection agent failed for submission %s", submission.id)
+        result.status = "failed"
+        result.summary = "The detection agent failed while processing this submission."
+        result.risk_level = "unknown"
+        result.result_detail = {"error": str(exc)}
+
+    return result_repository.save_result(db, result)
