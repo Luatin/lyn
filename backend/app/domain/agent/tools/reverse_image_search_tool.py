@@ -42,7 +42,9 @@ def reverse_image_search(image_paths: list[str]) -> dict[str, Any]:
                 }
             )
         except Exception as exc:  # noqa: BLE001
-            warnings.append(f"Baidu reverse image search failed for {path}: {exc}")
+            warnings.append(
+                f"Baidu reverse image search failed for {path}: {type(exc).__name__}: {exc}"
+            )
 
     status = "completed" if all_matches else "partial" if warnings else "completed"
     return {

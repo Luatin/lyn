@@ -384,6 +384,26 @@ def _build_submission_snapshot(
     }
 
 
+def _detect_input_modality(submission: DetectionSubmission) -> str:
+    has_text = bool(_strip(submission.text_content))
+    has_image = bool(submission.image_paths)
+    has_audio = bool(submission.audio_paths)
+    has_video = bool(submission.video_paths)
+
+    active_modalities = [name for name, flag in {
+        "text": has_text,
+        "image": has_image,
+        "audio": has_audio,
+        "video": has_video,
+    }.items() if flag]
+
+    if len(active_modalities) > 1:
+        return "multimodal"
+    if active_modalities:
+        return active_modalities[0]
+    return "unknown"
+
+
 def submit_detection(
     db: Session,
     *,
@@ -404,8 +424,8 @@ def submit_detection(
     job = detection_repository.create_job(
         db,
         submission_id=submission.id,
-        job_type="text_rag",
-        input_modality="text" if submission.text_content else "attachment_only",
+        job_type="multimodal_agent",
+        input_modality=_detect_input_modality(submission),
         llm_model=settings.detection_llm_model,
     )
     job = _initialize_job_progress(db, job)
@@ -491,8 +511,8 @@ def rerun_submission(
     job = detection_repository.create_job(
         db,
         submission_id=submission.id,
-        job_type="text_rag",
-        input_modality="text" if submission.text_content else "attachment_only",
+        job_type="multimodal_agent",
+        input_modality=_detect_input_modality(submission),
         llm_model=settings.detection_llm_model,
     )
     return _initialize_job_progress(db, job)
@@ -593,6 +613,73 @@ def process_job(db: Session, job_id: uuid.UUID) -> DetectionJob:
     )
 
     try:
+        job = _set_job_progress(
+            db,
+            job,
+            status="running",
+            step="graph_reasoning",
+            percent=58,
+            extra={
+                "submission_id": str(submission.id),
+                "input_modality": job.input_modality,
+                "used_modules": ["supervisor"],
+            },
+        )
+
+        analysis = agent_service.analyze_submission(db=db, submission=submission)
+        result_row = DetectionResult(
+            submission_id=submission.id,
+            job_id=job.id,
+            status=str(analysis.get("status") or "completed"),
+            risk_level=analysis.get("risk_level"),
+            fraud_type=analysis.get("fraud_type"),
+            confidence=analysis.get("confidence"),
+            is_fraud=analysis.get("is_fraud"),
+            summary=analysis.get("summary"),
+            final_reason=analysis.get("final_reason"),
+            risk_score=analysis.get("risk_score"),
+            need_manual_review=bool(analysis.get("need_manual_review")),
+            stage_tags=list(analysis.get("stage_tags") or []),
+            hit_rules=list(analysis.get("hit_rules") or []),
+            rule_hits=list(analysis.get("rule_hits") or []),
+            extracted_entities=dict(analysis.get("extracted_entities") or {}),
+            input_highlights=list(analysis.get("input_highlights") or []),
+            retrieved_evidence=list(analysis.get("retrieved_evidence") or []),
+            counter_evidence=list(analysis.get("counter_evidence") or []),
+            advice=list(analysis.get("advice") or analysis.get("recommendations") or []),
+            risk_labels=list(analysis.get("risk_labels") or []),
+            skills_triggered=list(analysis.get("skills_triggered") or []),
+            evidence=list(analysis.get("evidence") or []),
+            recommendations=list(analysis.get("recommendations") or []),
+            llm_model=analysis.get("llm_model"),
+            result_detail=analysis.get("result_detail"),
+        )
+        detection_repository.save_result(db, result_row)
+
+        result_detail = analysis.get("result_detail") if isinstance(analysis, dict) else {}
+        if not isinstance(result_detail, dict):
+            result_detail = {}
+
+        job.rule_score = int(analysis.get("rule_score") or 0)
+        job.retrieval_query = analysis.get("retrieval_query")
+        job.llm_model = analysis.get("llm_model") or settings.detection_llm_model
+        job.finished_at = _utcnow()
+        job = _set_job_progress(
+            db,
+            job,
+            status="completed",
+            step="finalize",
+            percent=100,
+            extra={
+                "used_modules": result_detail.get("used_modules", []),
+                "reasoning_path": result_detail.get("reasoning_path", []),
+                "module_trace": result_detail.get("module_trace", []),
+                "final_score": result_detail.get("final_score"),
+                "reasoning_graph": result_detail.get("reasoning_graph"),
+            },
+        )
+        return job
+
         if not _strip(submission.text_content):
             result_row = _build_attachment_only_result(submission, job)
             detection_repository.save_result(db, result_row)
@@ -720,16 +807,29 @@ def analyze_submission(db: Session, submission: DetectionSubmission) -> Detectio
     result_repository.save_result(db, result)
 
     try:
-        analysis = agent_service.analyze_submission(submission)
+        analysis = agent_service.analyze_submission(db=db, submission=submission)
         result.status = str(analysis.get("status") or "completed")
         result.risk_level = analysis.get("risk_level")
         result.fraud_type = analysis.get("fraud_type")
         result.summary = analysis.get("summary")
+        result.confidence = analysis.get("confidence")
+        result.is_fraud = analysis.get("is_fraud")
+        result.final_reason = analysis.get("final_reason")
         result.risk_score = analysis.get("risk_score")
+        result.need_manual_review = bool(analysis.get("need_manual_review"))
+        result.stage_tags = list(analysis.get("stage_tags") or [])
+        result.hit_rules = list(analysis.get("hit_rules") or [])
+        result.rule_hits = list(analysis.get("rule_hits") or [])
+        result.extracted_entities = dict(analysis.get("extracted_entities") or {})
+        result.input_highlights = list(analysis.get("input_highlights") or [])
+        result.retrieved_evidence = list(analysis.get("retrieved_evidence") or [])
+        result.counter_evidence = list(analysis.get("counter_evidence") or [])
+        result.advice = list(analysis.get("advice") or analysis.get("recommendations") or [])
         result.risk_labels = list(analysis.get("risk_labels") or [])
         result.skills_triggered = list(analysis.get("skills_triggered") or [])
         result.evidence = list(analysis.get("evidence") or [])
         result.recommendations = list(analysis.get("recommendations") or [])
+        result.llm_model = analysis.get("llm_model")
         result.result_detail = analysis.get("result_detail")
     except Exception as exc:  # noqa: BLE001
         logger.exception("Detection agent failed for submission %s", submission.id)

@@ -1,6 +1,14 @@
 # Dependencies (front / any JS tooling)
 node_modules/
 
+# Expo / React Native local artifacts
+front/.expo/
+front/.gradle-user/
+front/.gradle-user-home/
+front/android/.gradle/
+front/android/app/.cxx/
+front/android/app/debug.keystore
+
 # Python (backend)
 __pycache__/
 *.py[cod]

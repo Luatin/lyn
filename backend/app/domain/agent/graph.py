@@ -4,11 +4,12 @@ from functools import lru_cache
 
 from langgraph.graph import END, START, StateGraph
 
+from app.domain.agent.skills.final_judge import run_final_judge
 from app.domain.agent.skills.impersonation_checker import run_impersonation_checker
 from app.domain.agent.skills.ocr_phishing import run_ocr_phishing
 from app.domain.agent.skills.pii_guard import run_pii_guard
 from app.domain.agent.skills.qr_inspector import run_qr_inspector
-from app.domain.agent.skills.report_summarizer import run_report_summarizer
+from app.domain.agent.skills.text_rag_skill import run_text_rag_skill
 from app.domain.agent.state import AgentState
 from app.domain.agent.supervisor import run_supervisor
 
@@ -24,7 +25,9 @@ def _route_after_supervisor(state: AgentState) -> str:
         return "ocr_phishing"
     if _has_skill(state, "pii_guard"):
         return "pii_guard"
-    return "report_summarizer"
+    if _has_skill(state, "text_rag_skill"):
+        return "text_rag_skill"
+    return "final_judge"
 
 
 def _route_after_qr(state: AgentState) -> str:
@@ -32,7 +35,9 @@ def _route_after_qr(state: AgentState) -> str:
         return "ocr_phishing"
     if _has_skill(state, "pii_guard"):
         return "pii_guard"
-    return "report_summarizer"
+    if _has_skill(state, "text_rag_skill"):
+        return "text_rag_skill"
+    return "final_judge"
 
 
 def _route_after_ocr(state: AgentState) -> str:
@@ -40,13 +45,23 @@ def _route_after_ocr(state: AgentState) -> str:
         return "pii_guard"
     if _has_skill(state, "impersonation_checker"):
         return "impersonation_checker"
-    return "report_summarizer"
+    if _has_skill(state, "text_rag_skill"):
+        return "text_rag_skill"
+    return "final_judge"
 
 
 def _route_after_pii(state: AgentState) -> str:
     if _has_skill(state, "impersonation_checker"):
         return "impersonation_checker"
-    return "report_summarizer"
+    if _has_skill(state, "text_rag_skill"):
+        return "text_rag_skill"
+    return "final_judge"
+
+
+def _route_after_impersonation(state: AgentState) -> str:
+    if _has_skill(state, "text_rag_skill"):
+        return "text_rag_skill"
+    return "final_judge"
 
 
 @lru_cache(maxsize=1)
@@ -57,7 +72,8 @@ def get_detection_graph():
     graph.add_node("ocr_phishing", run_ocr_phishing)
     graph.add_node("pii_guard", run_pii_guard)
     graph.add_node("impersonation_checker", run_impersonation_checker)
-    graph.add_node("report_summarizer", run_report_summarizer)
+    graph.add_node("text_rag_skill", run_text_rag_skill)
+    graph.add_node("final_judge", run_final_judge)
 
     graph.add_edge(START, "supervisor")
     graph.add_conditional_edges(
@@ -67,7 +83,8 @@ def get_detection_graph():
             "qr_inspector": "qr_inspector",
             "ocr_phishing": "ocr_phishing",
             "pii_guard": "pii_guard",
-            "report_summarizer": "report_summarizer",
+            "text_rag_skill": "text_rag_skill",
+            "final_judge": "final_judge",
         },
     )
     graph.add_conditional_edges(
@@ -76,7 +93,8 @@ def get_detection_graph():
         {
             "ocr_phishing": "ocr_phishing",
             "pii_guard": "pii_guard",
-            "report_summarizer": "report_summarizer",
+            "text_rag_skill": "text_rag_skill",
+            "final_judge": "final_judge",
         },
     )
     graph.add_conditional_edges(
@@ -85,7 +103,8 @@ def get_detection_graph():
         {
             "pii_guard": "pii_guard",
             "impersonation_checker": "impersonation_checker",
-            "report_summarizer": "report_summarizer",
+            "text_rag_skill": "text_rag_skill",
+            "final_judge": "final_judge",
         },
     )
     graph.add_conditional_edges(
@@ -93,10 +112,19 @@ def get_detection_graph():
         _route_after_pii,
         {
             "impersonation_checker": "impersonation_checker",
-            "report_summarizer": "report_summarizer",
+            "text_rag_skill": "text_rag_skill",
+            "final_judge": "final_judge",
         },
     )
-    graph.add_edge("impersonation_checker", "report_summarizer")
-    graph.add_edge("report_summarizer", END)
+    graph.add_conditional_edges(
+        "impersonation_checker",
+        _route_after_impersonation,
+        {
+            "text_rag_skill": "text_rag_skill",
+            "final_judge": "final_judge",
+        },
+    )
+    graph.add_edge("text_rag_skill", "final_judge")
+    graph.add_edge("final_judge", END)
 
     return graph.compile()

@@ -16,10 +16,17 @@ def run_supervisor(state: AgentState) -> AgentState:
     if has_image:
         selected.extend(["qr_inspector", "ocr_phishing", "pii_guard", "impersonation_checker"])
         notes.append("Detected image evidence; enabling QR, OCR, PII, and reverse-image checks.")
-    elif has_text:
-        selected.extend(["ocr_phishing", "pii_guard"])
-        notes.append("Text content is present; enabling copy and PII checks.")
-    else:
+
+    if has_text or has_image:
+        selected.append("text_rag_skill")
+        if has_text:
+            notes.append("Direct text is present; text RAG will run as the main semantic branch.")
+        else:
+            notes.append("No direct text was found; text RAG will only run if OCR extracts reusable text.")
+
+    if has_text and not has_image:
+        notes.append("This submission is text-first, so only the semantic text branch is active.")
+    elif not has_text and not has_image:
         notes.append("No image or text content was provided for the current agent flow.")
 
     if has_audio:

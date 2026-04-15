@@ -106,6 +106,8 @@ def run_impersonation_checker(state: AgentState) -> dict[str, object]:
                     "domain": item.get("domain"),
                     "provider": item.get("provider"),
                     "thumbnail_url": item.get("thumbnail_url"),
+                    "image_url": item.get("image_url"),
+                    "source_url": item.get("source_url"),
                 },
             )
         )

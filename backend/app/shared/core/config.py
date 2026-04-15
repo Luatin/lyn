@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     ocr_provider: str = "stub"
     reverse_image_provider: str = "baidu"
     reverse_image_timeout_seconds: int = 20
+    reverse_image_browser_timeout_ms: int = 45000
+    reverse_image_browser_headless: bool = True
+    reverse_image_browser_keep_open: bool = False
+    reverse_image_browser_executable_path: str | None = None
     agent_timeout_seconds: int = 60
 
     detection_worker_poll_seconds: int = 5
