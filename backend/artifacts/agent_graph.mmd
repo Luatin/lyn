@@ -1,0 +1,24 @@
+flowchart TD
+    START([START]) --> planner[planner]
+    planner -->|qr_inspector| qr_inspector[qr_inspector]
+    planner -->|ocr_phishing| ocr_phishing[ocr_phishing]
+    planner -->|official_document_checker| official_document_checker[official_document_checker]
+    planner -->|pii_guard| pii_guard[pii_guard]
+    planner -->|impersonation_checker| impersonation_checker[impersonation_checker]
+    planner -->|text_rag_skill| text_rag_skill[text_rag_skill]
+    planner -->|image_similarity_verifier| image_similarity_verifier[image_similarity_verifier]
+    planner -->|document_review| document_review[document_review]
+    planner -->|conflict_resolver| conflict_resolver[conflict_resolver]
+    planner -->|final_judge| final_judge[final_judge]
+    planner -->|end| END([END])
+    qr_inspector --> planner
+    ocr_phishing --> planner
+    official_document_checker --> planner
+    pii_guard --> planner
+    impersonation_checker --> planner
+    text_rag_skill --> planner
+    image_similarity_verifier --> planner
+    document_review --> planner
+    conflict_resolver --> planner
+    final_judge --> planner
+    

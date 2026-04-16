@@ -3,6 +3,7 @@ from __future__ import annotations
 from app.domain.agent.state import AgentState
 from app.domain.agent.tools.ocr_tool import extract_texts
 from app.domain.agent.types import EvidenceItem, SkillResult
+from app.shared.observability.langsmith import traceable
 
 
 PHISHING_PATTERNS: dict[str, list[str]] = {
@@ -13,6 +14,7 @@ PHISHING_PATTERNS: dict[str, list[str]] = {
 }
 
 
+@traceable(name="agent.skill.ocr_phishing", run_type="chain")
 def run_ocr_phishing(state: AgentState) -> dict[str, object]:
     ocr_payload = extract_texts(
         image_paths=state.get("image_paths", []),

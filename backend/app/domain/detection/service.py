@@ -18,6 +18,7 @@ from app.domain.detection.kinds import UploadKind
 from app.shared.core.config import settings
 from app.shared.db.session import SessionLocal
 from app.shared.storage.file_validation import validate_bundle_filenames
+from app.shared.observability.langsmith import configure_langsmith_environment, traceable, tracing_session
 from app.shared.storage.upload_paths import (
     allocate_batch_folder_name,
     resolved_upload_root,
@@ -481,6 +482,7 @@ def get_job_detail(
     user_id: uuid.UUID,
     job_id: uuid.UUID,
 ) -> dict[str, Any]:
+    configure_langsmith_environment()
     job = detection_repository.get_job(db, job_id)
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="任务不存在")
@@ -586,7 +588,9 @@ def _build_attachment_only_result(submission: DetectionSubmission, job: Detectio
     )
 
 
+@traceable(name="detection.process_job", run_type="chain")
 def process_job(db: Session, job_id: uuid.UUID) -> DetectionJob:
+    configure_langsmith_environment()
     job = detection_repository.get_job(db, job_id)
     if job is None:
         raise RuntimeError(f"Detection job not found: {job_id}")
@@ -626,7 +630,8 @@ def process_job(db: Session, job_id: uuid.UUID) -> DetectionJob:
             },
         )
 
-        analysis = agent_service.analyze_submission(db=db, submission=submission)
+        with tracing_session():
+            analysis = agent_service.analyze_submission(db=db, submission=submission)
         result_row = DetectionResult(
             submission_id=submission.id,
             job_id=job.id,
@@ -673,6 +678,7 @@ def process_job(db: Session, job_id: uuid.UUID) -> DetectionJob:
             extra={
                 "used_modules": result_detail.get("used_modules", []),
                 "reasoning_path": result_detail.get("reasoning_path", []),
+                "execution_trace": result_detail.get("execution_trace", []),
                 "module_trace": result_detail.get("module_trace", []),
                 "final_score": result_detail.get("final_score"),
                 "reasoning_graph": result_detail.get("reasoning_graph"),
@@ -756,6 +762,7 @@ def process_job(db: Session, job_id: uuid.UUID) -> DetectionJob:
             extra={
                 "used_modules": result_detail.get("used_modules", []),
                 "reasoning_path": result_detail.get("reasoning_path", []),
+                "execution_trace": result_detail.get("execution_trace", []),
                 "module_trace": result_detail.get("module_trace", []),
                 "final_score": result_detail.get("final_score"),
                 "reasoning_graph": result_detail.get("reasoning_graph"),
@@ -797,7 +804,9 @@ def process_next_pending_job() -> DetectionJob | None:
         db.close()
 
 
+@traceable(name="detection.analyze_submission", run_type="chain")
 def analyze_submission(db: Session, submission: DetectionSubmission) -> DetectionResult:
+    configure_langsmith_environment()
     result = result_repository.get_or_create_result(
         db,
         submission_id=submission.id,
@@ -807,7 +816,8 @@ def analyze_submission(db: Session, submission: DetectionSubmission) -> Detectio
     result_repository.save_result(db, result)
 
     try:
-        analysis = agent_service.analyze_submission(db=db, submission=submission)
+        with tracing_session():
+            analysis = agent_service.analyze_submission(db=db, submission=submission)
         result.status = str(analysis.get("status") or "completed")
         result.risk_level = analysis.get("risk_level")
         result.fraud_type = analysis.get("fraud_type")

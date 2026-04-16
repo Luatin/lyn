@@ -8,6 +8,7 @@ from app.domain.agent.state import AgentState
 from app.domain.agent.types import EvidenceItem, SkillResult
 from app.domain.detection import analyzer
 from app.shared.core.config import settings
+from app.shared.observability.langsmith import traceable
 
 
 def _collect_text_input(state: AgentState) -> tuple[str | None, dict[str, Any]]:
@@ -92,6 +93,7 @@ def _build_text_evidence(payload: dict[str, Any]) -> list[EvidenceItem]:
     return evidence
 
 
+@traceable(name="agent.skill.text_rag_skill", run_type="chain")
 def run_text_rag_skill(state: AgentState) -> dict[str, object]:
     session = state.get("db_session")
     if not isinstance(session, Session):

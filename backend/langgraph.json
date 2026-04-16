@@ -1,0 +1,9 @@
+{
+  "dependencies": [
+    "."
+  ],
+  "graphs": {
+    "detection-agent": "./app/langgraph_app.py:detection_agent"
+  },
+  "env": ".env"
+}

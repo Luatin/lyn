@@ -205,155 +205,154 @@ def search_baidu_reverse_image(image_bytes: bytes, filename: str = "upload.png")
 
         page.on("response", _capture_response)
 
+        page.goto(BAIDU_ENTRY_URL, wait_until="domcontentloaded", timeout=timeout_ms)
         try:
-            page.goto(BAIDU_ENTRY_URL, wait_until="domcontentloaded", timeout=timeout_ms)
-            try:
-                page.wait_for_load_state("networkidle", timeout=min(timeout_ms, 10000))
-            except PlaywrightTimeoutError:
-                warnings.append("Baidu entry page did not reach networkidle before upload; continuing.")
+            page.wait_for_load_state("networkidle", timeout=min(timeout_ms, 10000))
+        except PlaywrightTimeoutError:
+            warnings.append("Baidu entry page did not reach networkidle before upload; continuing.")
 
-            file_input = page.locator("input[type='file']").first
-            file_input.wait_for(state="attached", timeout=timeout_ms)
+        file_input = page.locator("input[type='file']").first
+        file_input.wait_for(state="attached", timeout=timeout_ms)
 
-            upload_file = {
-                "name": filename,
-                "mimeType": _guess_mime_type(filename),
-                "buffer": image_bytes,
-            }
+        upload_file = {
+            "name": filename,
+            "mimeType": _guess_mime_type(filename),
+            "buffer": image_bytes,
+        }
 
-            with page.expect_response(
-                lambda response: "graph.baidu.com/upload" in response.url
-                and response.request.method.upper() == "POST",
-                timeout=timeout_ms,
-            ) as upload_info:
-                file_input.set_input_files(upload_file)
+        with page.expect_response(
+            lambda response: "graph.baidu.com/upload" in response.url
+            and response.request.method.upper() == "POST",
+            timeout=timeout_ms,
+        ) as upload_info:
+            file_input.set_input_files(upload_file)
 
-            upload_response = upload_info.value
-            raw["upload_response_url"] = upload_response.url
-            upload_json: dict[str, Any] | None = None
-            try:
-                parsed_upload = upload_response.json()
-                if isinstance(parsed_upload, dict):
-                    upload_json = parsed_upload
-                    raw["upload"] = upload_json
-            except Exception as exc:  # noqa: BLE001
-                raw["upload_body_error"] = str(exc)
-                warnings.append("Could not read Baidu upload response body from Playwright; falling back to page navigation state.")
+        upload_response = upload_info.value
+        raw["upload_response_url"] = upload_response.url
+        upload_json: dict[str, Any] | None = None
+        try:
+            parsed_upload = upload_response.json()
+            if isinstance(parsed_upload, dict):
+                upload_json = parsed_upload
+                raw["upload"] = upload_json
+        except Exception as exc:  # noqa: BLE001
+            raw["upload_body_error"] = str(exc)
+            warnings.append("Could not read Baidu upload response body from Playwright; falling back to page navigation state.")
 
-            if upload_json and upload_json.get("msg") not in {None, "Success"}:
-                return ReverseImageProviderResult(
-                    provider="baidu",
-                    status="failed",
-                    matches=[],
-                    warnings=[
-                        "Baidu upload was rejected in the browser context as well.",
-                        *warnings,
-                    ],
-                    raw=raw,
-                )
+        if upload_json and upload_json.get("msg") not in {None, "Success"}:
+            return ReverseImageProviderResult(
+                provider="baidu",
+                status="failed",
+                matches=[],
+                warnings=[
+                    "Baidu upload was rejected in the browser context as well.",
+                    *warnings,
+                ],
+                raw=raw,
+            )
 
-            try:
-                page.wait_for_url(lambda url: "graph.baidu.com/s" in url, timeout=min(timeout_ms, 15000))
-            except PlaywrightTimeoutError:
-                warnings.append("The browser did not navigate to a Baidu result page within the expected time.")
+        try:
+            page.wait_for_url(lambda url: "graph.baidu.com/s" in url, timeout=min(timeout_ms, 15000))
+        except PlaywrightTimeoutError:
+            warnings.append("The browser did not navigate to a Baidu result page within the expected time.")
 
-            result_page_url = str((upload_json or {}).get("data", {}).get("url") or page.url or "").strip()
-            raw["result_page_url"] = result_page_url
-            if not result_page_url:
-                return ReverseImageProviderResult(
-                    provider="baidu",
-                    status="failed",
-                    matches=[],
-                    warnings=["Baidu upload did not include a result page URL.", *warnings],
-                    raw=raw,
-                )
+        result_page_url = str((upload_json or {}).get("data", {}).get("url") or page.url or "").strip()
+        raw["result_page_url"] = result_page_url
+        if not result_page_url:
+            return ReverseImageProviderResult(
+                provider="baidu",
+                status="failed",
+                matches=[],
+                warnings=["Baidu upload did not include a result page URL.", *warnings],
+                raw=raw,
+            )
 
-            page.goto(result_page_url, wait_until="domcontentloaded", timeout=timeout_ms)
+        page.goto(result_page_url, wait_until="domcontentloaded", timeout=timeout_ms)
 
-            ajax_response = None
-            try:
-                ajax_response = page.wait_for_event(
-                    "response",
-                    lambda response: "graph.baidu.com/ajax/" in response.url,
-                    timeout=min(timeout_ms, 12000),
-                )
-            except PlaywrightTimeoutError:
-                warnings.append("No Baidu ajax result response was captured automatically; falling back to page parsing.")
+        ajax_response = None
+        try:
+            ajax_response = page.wait_for_event(
+                "response",
+                lambda response: "graph.baidu.com/ajax/" in response.url,
+                timeout=min(timeout_ms, 12000),
+            )
+        except PlaywrightTimeoutError:
+            warnings.append("No Baidu ajax result response was captured automatically; falling back to page parsing.")
 
-            if ajax_response is not None:
-                matches, payload = _extract_json_matches_from_response(ajax_response)
-                if matches:
-                    raw["ajax_match_url"] = ajax_response.url
-                    raw["ajax_match_payload"] = payload
-                    return ReverseImageProviderResult(
-                        provider="baidu",
-                        status="completed",
-                        matches=matches,
-                        warnings=warnings,
-                        raw=raw,
-                    )
-
-            if ajax_payloads:
-                raw["ajax_match_url"] = ajax_payloads[0]["url"]
-                raw["ajax_match_payload"] = ajax_payloads[0]["payload"]
+        if ajax_response is not None:
+            matches, payload = _extract_json_matches_from_response(ajax_response)
+            if matches:
+                raw["ajax_match_url"] = ajax_response.url
+                raw["ajax_match_payload"] = payload
                 return ReverseImageProviderResult(
                     provider="baidu",
                     status="completed",
-                    matches=ajax_payloads[0]["matches"],
+                    matches=matches,
                     warnings=warnings,
                     raw=raw,
                 )
 
-            html = page.content()
-            first_url = _extract_first_url(html, result_page_url)
-            raw["first_url"] = first_url
-            if not first_url:
-                return ReverseImageProviderResult(
-                    provider="baidu",
-                    status="partial",
-                    matches=[],
-                    warnings=["Unable to extract firstUrl from the Baidu result page.", *warnings],
-                    raw={**raw, "result_page_excerpt": html[:2000]},
-                )
-
-            data_page = context.new_page()
-            try:
-                data_response = data_page.goto(first_url, wait_until="domcontentloaded", timeout=timeout_ms)
-                if data_response is None:
-                    return ReverseImageProviderResult(
-                        provider="baidu",
-                        status="partial",
-                        matches=[],
-                        warnings=["Baidu firstUrl navigation returned no response object.", *warnings],
-                        raw=raw,
-                    )
-                text_payload = data_response.text()
-            finally:
-                data_page.close()
-
-            try:
-                data_json = json.loads(text_payload)
-            except json.JSONDecodeError:
-                return ReverseImageProviderResult(
-                    provider="baidu",
-                    status="partial",
-                    matches=[],
-                    warnings=["Baidu firstUrl did not return JSON.", *warnings],
-                    raw={**raw, "first_url_response_text": text_payload[:2000]},
-                )
-
-            raw["first_payload"] = data_json
-            matches = _normalize_baidu_list(data_json)
-            if not matches:
-                warnings.append("Baidu browser provider returned no structured matches.")
-
+        if ajax_payloads:
+            raw["ajax_match_url"] = ajax_payloads[0]["url"]
+            raw["ajax_match_payload"] = ajax_payloads[0]["payload"]
             return ReverseImageProviderResult(
                 provider="baidu",
-                status="completed" if matches else "partial",
-                matches=matches,
+                status="completed",
+                matches=ajax_payloads[0]["matches"],
                 warnings=warnings,
                 raw=raw,
             )
+
+        html = page.content()
+        first_url = _extract_first_url(html, result_page_url)
+        raw["first_url"] = first_url
+        if not first_url:
+            return ReverseImageProviderResult(
+                provider="baidu",
+                status="partial",
+                matches=[],
+                warnings=["Unable to extract firstUrl from the Baidu result page.", *warnings],
+                raw={**raw, "result_page_excerpt": html[:2000]},
+            )
+
+        data_page = context.new_page()
+        try:
+            data_response = data_page.goto(first_url, wait_until="domcontentloaded", timeout=timeout_ms)
+            if data_response is None:
+                return ReverseImageProviderResult(
+                    provider="baidu",
+                    status="partial",
+                    matches=[],
+                    warnings=["Baidu firstUrl navigation returned no response object.", *warnings],
+                    raw=raw,
+                )
+            text_payload = data_response.text()
+        finally:
+            data_page.close()
+
+        try:
+            data_json = json.loads(text_payload)
+        except json.JSONDecodeError:
+            return ReverseImageProviderResult(
+                provider="baidu",
+                status="partial",
+                matches=[],
+                warnings=["Baidu firstUrl did not return JSON.", *warnings],
+                raw={**raw, "first_url_response_text": text_payload[:2000]},
+            )
+
+        raw["first_payload"] = data_json
+        matches = _normalize_baidu_list(data_json)
+        if not matches:
+            warnings.append("Baidu browser provider returned no structured matches.")
+
+        return ReverseImageProviderResult(
+            provider="baidu",
+            status="completed" if matches else "partial",
+            matches=matches,
+            warnings=warnings,
+            raw=raw,
+        )
     finally:
         if keep_open and browser is not None and context is not None:
             raw["debug_browser_kept_open"] = True

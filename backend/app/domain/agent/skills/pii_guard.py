@@ -3,8 +3,10 @@ from __future__ import annotations
 from app.domain.agent.state import AgentState
 from app.domain.agent.tools.pii_tool import detect_sensitive_items
 from app.domain.agent.types import EvidenceItem, SkillResult
+from app.shared.observability.langsmith import traceable
 
 
+@traceable(name="agent.skill.pii_guard", run_type="chain")
 def run_pii_guard(state: AgentState) -> dict[str, object]:
     collected_text = [state.get("text_content") or ""]
     ocr_result = state.get("ocr_result") or {}

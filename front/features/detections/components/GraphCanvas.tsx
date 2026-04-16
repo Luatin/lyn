@@ -367,7 +367,7 @@ export function GraphCanvas({
         const midY = (source.y + target.y) / 2;
 
         return (
-          <View key={edge.id} pointerEvents="none">
+          <View key={`${edge.id}-${index}`} pointerEvents="none">
             <View
               style={[
                 styles.edgeLine,
@@ -385,14 +385,14 @@ export function GraphCanvas({
         );
       })}
 
-      {graph.nodes.map((node) => {
+      {graph.nodes.map((node, index) => {
         const basePoint = basePoints.get(node.id);
         if (!basePoint) {
           return null;
         }
         return (
           <GraphNodeBubble
-            key={node.id}
+            key={`${node.id}-${index}`}
             node={node}
             point={basePoint}
             size={nodeSize}

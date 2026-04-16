@@ -9,10 +9,17 @@ import { ApiError } from "@/shared/api";
 import { fontFamily, palette, panelShadow, radius } from "@/shared/theme";
 
 import { detectionsApi } from "../api";
-import type { DetectionResult } from "../types";
+import type { DetectionResult, SimilarImageItem } from "../types";
 import { EvidenceList } from "../components/EvidenceList";
 import { RiskSummaryCard } from "../components/RiskSummaryCard";
+import { SimilarImageGalleryCard } from "../components/SimilarImageGalleryCard";
 import { SkillHitChips } from "../components/SkillHitChips";
+
+function extractSimilarImages(input: unknown): SimilarImageItem[] {
+  if (!input || typeof input !== "object") return [];
+  const value = (input as { similar_images?: unknown }).similar_images;
+  return Array.isArray(value) ? (value as SimilarImageItem[]) : [];
+}
 
 export function DetectionResultScreen() {
   const router = useRouter();
@@ -89,13 +96,14 @@ export function DetectionResultScreen() {
                 status={result.status}
               />
               <SkillHitChips skills={result.skills_triggered} />
+              <SimilarImageGalleryCard items={extractSimilarImages(result.result_detail)} />
               <EvidenceList items={result.evidence} />
               <View style={styles.card}>
                 <Text style={styles.sectionTitle}>建议动作</Text>
-                {result.recommendations.length === 0 ? (
+                {(result.advice.length ? result.advice : result.recommendations).length === 0 ? (
                   <Text style={styles.emptyText}>当前没有额外建议。</Text>
                 ) : (
-                  result.recommendations.map((item, index) => (
+                  (result.advice.length ? result.advice : result.recommendations).map((item, index) => (
                     <Text key={`${item}-${index}`} style={styles.recommendation}>
                       {index + 1}. {item}
                     </Text>

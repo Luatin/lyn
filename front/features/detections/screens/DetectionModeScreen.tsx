@@ -4,8 +4,8 @@ import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import { useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
-import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useAuth } from "@/features/auth";
@@ -18,7 +18,8 @@ import { DetectionPipelineCard } from "../components/DetectionPipelineCard";
 import { DetectionResultCard } from "../components/DetectionResultCard";
 import { EvidenceListCard } from "../components/EvidenceListCard";
 import { ReasoningGraphCard } from "../components/ReasoningGraphCard";
-import type { DetectionJob, DetectionMode, DetectionSubmissionDetail, PickedFile } from "../types";
+import { SimilarImageGalleryCard } from "../components/SimilarImageGalleryCard";
+import type { DetectionJob, DetectionMode, DetectionSubmissionDetail, PickedFile, SimilarImageItem } from "../types";
 
 type AppendixSlot = "text" | "audio" | "image" | "video";
 type AppendixItem = PickedFile & { key: string };
@@ -35,14 +36,14 @@ const modeConfig: Record<
   text: {
     title: "文本检测",
     icon: "message-text-outline",
-    tags: ["文本", "RAG", "图谱"],
+    tags: ["文本", "RAG", "推理"],
     allow: { text: true, textFiles: true, image: false, video: false, audio: false },
   },
   visual: {
-    title: "图像 / 视频",
+    title: "图片风险识别",
     icon: "image-search-outline",
-    tags: ["截图", "视频", "归档"],
-    allow: { text: true, textFiles: false, image: true, video: true, audio: false },
+    tags: ["聊天截图", "头像", "海报"],
+    allow: { text: false, textFiles: false, image: true, video: true, audio: false },
   },
   audio: {
     title: "音频检测",
@@ -73,19 +74,11 @@ function isAllowedForSlot(name: string, mime: string, slot: AppendixSlot) {
   const suffix = extOf(name);
   const mimeType = mime.toLowerCase();
 
-  if (slot === "image") {
-    return mimeType.startsWith("image/") || IMAGE_EXT.has(suffix);
-  }
-  if (slot === "video") {
-    return mimeType.startsWith("video/") || VIDEO_EXT.has(suffix);
-  }
-  if (slot === "audio") {
-    return mimeType.startsWith("audio/") || AUDIO_EXT.has(suffix);
-  }
+  if (slot === "image") return mimeType.startsWith("image/") || IMAGE_EXT.has(suffix);
+  if (slot === "video") return mimeType.startsWith("video/") || VIDEO_EXT.has(suffix);
+  if (slot === "audio") return mimeType.startsWith("audio/") || AUDIO_EXT.has(suffix);
   if (slot === "text") {
-    if (mimeType.startsWith("image/") || mimeType.startsWith("video/") || mimeType.startsWith("audio/")) {
-      return false;
-    }
+    if (mimeType.startsWith("image/") || mimeType.startsWith("video/") || mimeType.startsWith("audio/")) return false;
     return TEXT_EXT.has(suffix);
   }
   return false;
@@ -104,17 +97,11 @@ function CountPill({ label, value }: { label: string; value: number | string }) 
   );
 }
 
-function PreviewGrid({
-  items,
-  onRemove,
-}: {
-  items: AppendixItem[];
-  onRemove: (key: string) => void;
-}) {
+function PreviewGrid({ items, onRemove }: { items: AppendixItem[]; onRemove: (key: string) => void }) {
   if (!items.length) {
     return (
       <View style={styles.emptyTile}>
-        <Text style={styles.emptyTileText}>空</Text>
+        <Text style={styles.emptyTileText}>暂无已选素材</Text>
       </View>
     );
   }
@@ -124,15 +111,13 @@ function PreviewGrid({
       {items.map((item) => (
         <View key={item.key} style={styles.previewTile}>
           {isImageFile(item) ? (
-            <Image source={{ uri: item.uri }} style={styles.previewImage} contentFit="cover" />
+            <Image source={{ uri: item.uri }} style={styles.previewImage} contentFit="cover" transition={120} />
           ) : (
             <View style={styles.previewFile}>
               <MaterialCommunityIcons name="file-outline" size={22} color={palette.accentStrong} />
             </View>
           )}
-          <Text style={styles.previewName} numberOfLines={2}>
-            {item.name}
-          </Text>
+          <Text style={styles.previewName} numberOfLines={2}>{item.name}</Text>
           <Pressable style={({ pressed }) => [styles.removeChip, pressed && styles.buttonPressed]} onPress={() => onRemove(item.key)}>
             <MaterialCommunityIcons name="close" size={14} color={palette.ink} />
           </Pressable>
@@ -142,15 +127,7 @@ function PreviewGrid({
   );
 }
 
-function SectionHeader({
-  title,
-  count,
-  actions,
-}: {
-  title: string;
-  count?: number;
-  actions?: React.ReactNode;
-}) {
+function SectionHeader({ title, count, actions }: { title: string; count?: number; actions?: React.ReactNode }) {
   return (
     <View style={styles.sectionHeaderRow}>
       <View style={styles.sectionHeaderCopy}>
@@ -166,10 +143,17 @@ function SectionHeader({
   );
 }
 
+function extractSimilarImages(input: unknown): SimilarImageItem[] {
+  if (!input || typeof input !== "object") return [];
+  const value = (input as { similar_images?: unknown }).similar_images;
+  return Array.isArray(value) ? (value as SimilarImageItem[]) : [];
+}
+
 export function DetectionModeScreen({ mode }: { mode: DetectionMode }) {
   const router = useRouter();
   const { token } = useAuth();
   const config = modeConfig[mode];
+  const isVisualMode = mode === "visual";
 
   const [textContent, setTextContent] = useState("");
   const [textFiles, setTextFiles] = useState<AppendixItem[]>([]);
@@ -183,55 +167,35 @@ export function DetectionModeScreen({ mode }: { mode: DetectionMode }) {
   const activeSubmissionId = activeJob?.submission_id ?? detail?.submission.id ?? null;
   const currentResult = activeJob?.result ?? detail?.latest_result ?? null;
 
-  const ingestAssets = useCallback(
-    (
-      assets: { uri: string; name?: string | null; mimeType?: string | null }[],
-      slot: AppendixSlot,
-      setter: Dispatch<SetStateAction<AppendixItem[]>>,
-    ) => {
-      const valid: AppendixItem[] = [];
-      const invalid: string[] = [];
-      for (const asset of assets) {
-        const name = asset.name ?? "file";
-        const mimeType = asset.mimeType ?? "application/octet-stream";
-        if (!isAllowedForSlot(name, mimeType, slot)) {
-          invalid.push(name);
-          continue;
-        }
-        valid.push({ uri: asset.uri, name, type: mimeType, key: nextKey() });
+  const ingestAssets = useCallback((assets: { uri: string; name?: string | null; mimeType?: string | null }[], slot: AppendixSlot, setter: Dispatch<SetStateAction<AppendixItem[]>>) => {
+    const valid: AppendixItem[] = [];
+    const invalid: string[] = [];
+    for (const asset of assets) {
+      const name = asset.name ?? "file";
+      const mimeType = asset.mimeType ?? "application/octet-stream";
+      if (!isAllowedForSlot(name, mimeType, slot)) {
+        invalid.push(name);
+        continue;
       }
-      if (invalid.length) {
-        Alert.alert("部分文件未添加", invalid.join("\n"));
-      }
-      if (valid.length) {
-        setter((prev) => [...prev, ...valid]);
-      }
-    },
-    [],
-  );
+      valid.push({ uri: asset.uri, name, type: mimeType, key: nextKey() });
+    }
+    if (invalid.length) Alert.alert("部分文件未添加", invalid.join("\n"));
+    if (valid.length) setter((prev) => [...prev, ...valid]);
+  }, []);
 
-  const pickDocumentsForSlot = useCallback(
-    async (slot: Extract<AppendixSlot, "text" | "audio" | "video">, setter: Dispatch<SetStateAction<AppendixItem[]>>) => {
-      if (Platform.OS === "web") {
-        Alert.alert("当前平台受限", "请在手机端选择文件");
-        return;
-      }
-      const typeOption = slot === "audio" ? "audio/*" : slot === "video" ? "video/*" : "*/*";
-      const result = await DocumentPicker.getDocumentAsync({
-        copyToCacheDirectory: true,
-        multiple: true,
-        type: typeOption,
-      });
-      if (!result.canceled && result.assets.length) {
-        ingestAssets(result.assets, slot, setter);
-      }
-    },
-    [ingestAssets],
-  );
+  const pickDocumentsForSlot = useCallback(async (slot: Extract<AppendixSlot, "text" | "audio" | "video">, setter: Dispatch<SetStateAction<AppendixItem[]>>) => {
+    if (Platform.OS === "web") {
+      Alert.alert("当前平台受限", "请在手机端选择文件");
+      return;
+    }
+    const typeOption = slot === "audio" ? "audio/*" : slot === "video" ? "video/*" : "*/*";
+    const result = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true, multiple: true, type: typeOption });
+    if (!result.canceled && result.assets.length) ingestAssets(result.assets, slot, setter);
+  }, [ingestAssets]);
 
   const pickImages = useCallback(async () => {
     if (Platform.OS === "web") {
-      Alert.alert("当前平台受限", "请在手机端选择文件");
+      Alert.alert("当前平台受限", "请在手机端选择图片");
       return;
     }
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -239,28 +203,30 @@ export function DetectionModeScreen({ mode }: { mode: DetectionMode }) {
       Alert.alert("需要相册权限", "请先开启相册权限");
       return;
     }
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ["images"],
-      allowsMultipleSelection: true,
-      selectionLimit: 12,
-      quality: 0.9,
-    });
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], allowsMultipleSelection: true, selectionLimit: 12, quality: 0.9 });
     if (!result.canceled && result.assets.length) {
-      ingestAssets(
-        result.assets.map((asset) => ({
-          uri: asset.uri,
-          name: asset.fileName ?? "image.jpg",
-          mimeType: asset.mimeType ?? "image/jpeg",
-        })),
-        "image",
-        setImageFiles,
-      );
+      ingestAssets(result.assets.map((asset) => ({ uri: asset.uri, name: asset.fileName ?? "image.jpg", mimeType: asset.mimeType ?? "image/jpeg" })), "image", setImageFiles);
+    }
+  }, [ingestAssets]);
+  const takePhoto = useCallback(async () => {
+    if (Platform.OS === "web") {
+      Alert.alert("当前平台受限", "请在手机端使用拍照上传");
+      return;
+    }
+    const permission = await ImagePicker.requestCameraPermissionsAsync();
+    if (!permission.granted) {
+      Alert.alert("需要相机权限", "请先开启相机权限");
+      return;
+    }
+    const result = await ImagePicker.launchCameraAsync({ allowsEditing: false, quality: 0.9 });
+    if (!result.canceled && result.assets.length) {
+      ingestAssets(result.assets.map((asset) => ({ uri: asset.uri, name: asset.fileName ?? "camera-image.jpg", mimeType: asset.mimeType ?? "image/jpeg" })), "image", setImageFiles);
     }
   }, [ingestAssets]);
 
   const pickVideos = useCallback(async () => {
     if (Platform.OS === "web") {
-      Alert.alert("当前平台受限", "请在手机端选择文件");
+      Alert.alert("当前平台受限", "请在手机端选择视频");
       return;
     }
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -268,27 +234,16 @@ export function DetectionModeScreen({ mode }: { mode: DetectionMode }) {
       Alert.alert("需要相册权限", "请先开启相册权限");
       return;
     }
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ["videos"],
-      allowsMultipleSelection: true,
-      selectionLimit: 8,
-    });
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["videos"], allowsMultipleSelection: true, selectionLimit: 8 });
     if (!result.canceled && result.assets.length) {
-      ingestAssets(
-        result.assets.map((asset) => ({
-          uri: asset.uri,
-          name: asset.fileName ?? "video.mp4",
-          mimeType: asset.mimeType ?? "video/mp4",
-        })),
-        "video",
-        setVideoFiles,
-      );
+      ingestAssets(result.assets.map((asset) => ({ uri: asset.uri, name: asset.fileName ?? "video.mp4", mimeType: asset.mimeType ?? "video/mp4" })), "video", setVideoFiles);
     }
   }, [ingestAssets]);
 
   const hasPayload = useMemo(() => {
+    if (isVisualMode) return imageFiles.length > 0;
     return Boolean(textContent.trim()) || textFiles.length > 0 || audioFiles.length > 0 || imageFiles.length > 0 || videoFiles.length > 0;
-  }, [audioFiles.length, imageFiles.length, textContent, textFiles.length, videoFiles.length]);
+  }, [audioFiles.length, imageFiles.length, isVisualMode, textContent, textFiles.length, videoFiles.length]);
 
   const resetForm = useCallback(() => {
     setTextContent("");
@@ -299,16 +254,12 @@ export function DetectionModeScreen({ mode }: { mode: DetectionMode }) {
   }, []);
 
   const openDetail = useCallback(() => {
-    if (!activeSubmissionId) {
-      return;
-    }
+    if (!activeSubmissionId) return;
     router.push({ pathname: "/records/[id]", params: { id: activeSubmissionId } });
   }, [activeSubmissionId, router]);
 
   const refreshDetail = useCallback(async () => {
-    if (!token || !activeSubmissionId) {
-      return;
-    }
+    if (!token || !activeSubmissionId) return;
     try {
       const detailResponse = await detectionsApi.getSubmission(token, activeSubmissionId);
       setDetail(detailResponse);
@@ -317,32 +268,25 @@ export function DetectionModeScreen({ mode }: { mode: DetectionMode }) {
     }
   }, [activeSubmissionId, token]);
 
-  const consumeFloatingCapture = useCallback(async () => {
-    if (!config.allow.image) {
-      return;
-    }
-
+  const consumeFloatingCapture = useCallback(async (options?: { showImportedAlert?: boolean; showEmptyAlert?: boolean }) => {
+    if (!config.allow.image) return;
     const captured = await floatingCaptureService.consumePendingCapture();
     if (!captured) {
+      if (options?.showEmptyAlert) Alert.alert("暂无悬浮截图", "请先通过悬浮截图助手捕获图片");
       return;
     }
 
     setImageFiles((prev) => {
-      if (prev.some((item) => item.uri === captured.uri)) {
-        return prev;
-      }
-
+      if (prev.some((item) => item.uri === captured.uri)) return prev;
       return [...prev, { ...captured, key: nextKey() }];
     });
 
-    Alert.alert("截图已带回", "悬浮截图已加入图片素材，你可以继续补充内容后再开始检测。");
+    if (options?.showImportedAlert) Alert.alert("截图已导入", "悬浮截图已加入图片素材，可直接开始识别");
   }, [config.allow.image]);
 
-  useFocusEffect(
-    useCallback(() => {
-      void consumeFloatingCapture();
-    }, [consumeFloatingCapture])
-  );
+  useFocusEffect(useCallback(() => {
+    void consumeFloatingCapture();
+  }, [consumeFloatingCapture]));
 
   const handleSubmit = useCallback(async () => {
     if (!token) {
@@ -350,7 +294,7 @@ export function DetectionModeScreen({ mode }: { mode: DetectionMode }) {
       return;
     }
     if (!hasPayload) {
-      Alert.alert("缺少内容", "请先添加检测材料");
+      Alert.alert("缺少内容", isVisualMode ? "请先添加待识别图片" : "请先添加检测素材");
       return;
     }
 
@@ -379,12 +323,10 @@ export function DetectionModeScreen({ mode }: { mode: DetectionMode }) {
     } finally {
       setSubmitting(false);
     }
-  }, [audioFiles, hasPayload, imageFiles, resetForm, textContent, textFiles, token, videoFiles]);
+  }, [audioFiles, hasPayload, imageFiles, isVisualMode, resetForm, textContent, textFiles, token, videoFiles]);
 
   const handleRerun = useCallback(async () => {
-    if (!token || !activeSubmissionId) {
-      return;
-    }
+    if (!token || !activeSubmissionId) return;
     try {
       const job = await detectionsApi.rerun(token, activeSubmissionId);
       setActiveJob(job);
@@ -396,13 +338,9 @@ export function DetectionModeScreen({ mode }: { mode: DetectionMode }) {
   }, [activeSubmissionId, token]);
 
   useEffect(() => {
-    if (!token || !activeJob) {
-      return;
-    }
+    if (!token || !activeJob) return;
     if (activeJob.status !== "pending" && activeJob.status !== "running") {
-      if (activeJob.status === "completed") {
-        void refreshDetail();
-      }
+      if (activeJob.status === "completed") void refreshDetail();
       return;
     }
 
@@ -410,18 +348,8 @@ export function DetectionModeScreen({ mode }: { mode: DetectionMode }) {
       try {
         const latestJob = await detectionsApi.getJob(token, activeJob.id);
         setActiveJob(latestJob);
-        setDetail((prev) =>
-          prev
-            ? {
-                ...prev,
-                latest_job: latestJob,
-                latest_result: latestJob.result,
-              }
-            : prev,
-        );
-        if (latestJob.status === "completed") {
-          void refreshDetail();
-        }
+        setDetail((prev) => prev ? { ...prev, latest_job: latestJob, latest_result: latestJob.result } : prev);
+        if (latestJob.status === "completed") void refreshDetail();
       } catch {
         // ignore
       }
@@ -430,14 +358,15 @@ export function DetectionModeScreen({ mode }: { mode: DetectionMode }) {
     return () => clearTimeout(timer);
   }, [activeJob, refreshDetail, token]);
 
-  const materialCount = textFiles.length + audioFiles.length + imageFiles.length + videoFiles.length + (textContent.trim() ? 1 : 0);
+  const materialCount = isVisualMode ? imageFiles.length : textFiles.length + audioFiles.length + imageFiles.length + videoFiles.length + (textContent.trim() ? 1 : 0);
+  const submitButtonLabel = isVisualMode ? (submitting ? "图片识别中..." : "开始图片识别") : (submitting ? "提交中..." : "开始检测");
 
   return (
     <View style={styles.root}>
       <View style={styles.backgroundOrbTop} />
       <View style={styles.backgroundOrbBottom} />
       <SafeAreaView style={styles.safeArea} edges={["top"]}>
-        <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false} contentInsetAdjustmentBehavior="automatic">
           <View style={styles.heroCard}>
             <View style={styles.heroRow}>
               <View style={styles.heroIconWrap}>
@@ -454,110 +383,124 @@ export function DetectionModeScreen({ mode }: { mode: DetectionMode }) {
                 </View>
               </View>
             </View>
-            <View style={styles.heroMetricRow}>
-              <CountPill label="文本" value={textContent.trim() ? 1 : 0} />
-              <CountPill label="附件" value={textFiles.length + audioFiles.length + imageFiles.length + videoFiles.length} />
-              <CountPill label="总数" value={materialCount} />
-            </View>
+            {isVisualMode ? (
+              <View style={styles.heroNarrative}>
+                <Text style={styles.heroDescription}>上传聊天截图、头像、海报或转账页截图，系统会聚焦图片中的风险线索、相似图片来源和可疑信息。</Text>
+                <View style={styles.heroFeatureRow}>
+                  <View style={styles.heroFeatureChip}>
+                    <MaterialCommunityIcons name="text-box-search-outline" size={14} color={palette.accentStrong} />
+                    <Text style={styles.heroFeatureText}>图中文字</Text>
+                  </View>
+                  <View style={styles.heroFeatureChip}>
+                    <MaterialCommunityIcons name="image-search-outline" size={14} color={palette.accentStrong} />
+                    <Text style={styles.heroFeatureText}>相似图片</Text>
+                  </View>
+                  <View style={styles.heroFeatureChip}>
+                    <MaterialCommunityIcons name="shield-alert-outline" size={14} color={palette.accentStrong} />
+                    <Text style={styles.heroFeatureText}>风险建议</Text>
+                  </View>
+                </View>
+              </View>
+            ) : (
+              <View style={styles.heroMetricRow}>
+                <CountPill label="文本" value={textContent.trim() ? 1 : 0} />
+                <CountPill label="附件" value={textFiles.length + audioFiles.length + imageFiles.length + videoFiles.length} />
+                <CountPill label="总数" value={materialCount} />
+              </View>
+            )}
           </View>
 
-          {config.allow.text ? (
+          {isVisualMode ? (
+            <>
+              <View style={styles.uploadSpotlightCard}>
+                <View style={styles.uploadSpotlightCopy}>
+                  <Text style={styles.uploadSpotlightEyebrow}>主上传区</Text>
+                  <Text style={styles.uploadSpotlightTitle}>上传待识别图片</Text>
+                  <Text style={styles.uploadSpotlightDescription}>建议优先上传最能体现风险线索的截图，例如聊天记录、头像主页、活动海报或转账页面。</Text>
+                </View>
+
+                <View style={styles.visualActionGrid}>
+                  <Pressable style={({ pressed }) => [styles.visualActionButton, pressed && styles.buttonPressed]} onPress={() => void pickImages()}>
+                    <MaterialCommunityIcons name="image-multiple-outline" size={20} color={palette.accentStrong} />
+                    <Text style={styles.visualActionTitle}>相册选择</Text>
+                    <Text style={styles.visualActionDescription}>从相册批量导入图片</Text>
+                  </Pressable>
+                  <Pressable style={({ pressed }) => [styles.visualActionButton, pressed && styles.buttonPressed]} onPress={() => void takePhoto()}>
+                    <MaterialCommunityIcons name="camera-outline" size={20} color={palette.accentStrong} />
+                    <Text style={styles.visualActionTitle}>拍照上传</Text>
+                    <Text style={styles.visualActionDescription}>现场拍摄补充证据</Text>
+                  </Pressable>
+                  <Pressable style={({ pressed }) => [styles.visualActionButton, pressed && styles.buttonPressed]} onPress={() => void consumeFloatingCapture({ showImportedAlert: true, showEmptyAlert: true })}>
+                    <MaterialCommunityIcons name="cellphone-screenshot" size={20} color={palette.accentStrong} />
+                    <Text style={styles.visualActionTitle}>悬浮截图导入</Text>
+                    <Text style={styles.visualActionDescription}>导入助手捕获的截图</Text>
+                  </Pressable>
+                </View>
+
+                <View style={styles.visualSelectionBanner}>
+                  <Text style={styles.visualSelectionLabel}>当前已选</Text>
+                  <Text style={styles.visualSelectionValue}>{imageFiles.length} 张图片</Text>
+                </View>
+              </View>
+
+              <View style={styles.sectionCard}>
+                <SectionHeader title="图片预览" count={imageFiles.length} />
+                <Text style={styles.sectionCaption}>支持删除后重新上传，建议保留最能代表风险线索的图片。</Text>
+                <PreviewGrid items={imageFiles} onRemove={(key) => setImageFiles((prev) => prev.filter((item) => item.key !== key))} />
+              </View>
+            </>
+          ) : null}
+
+          {!isVisualMode && config.allow.text ? (
             <View style={styles.sectionCard}>
               <SectionHeader title="核心文本" count={textContent.trim() ? 1 : 0} />
-              <TextInput
-                style={styles.textArea}
-                placeholder="粘贴文本"
-                placeholderTextColor={palette.inkSoft}
-                value={textContent}
-                onChangeText={setTextContent}
-                multiline
-                textAlignVertical="top"
-              />
+              <TextInput style={styles.textArea} placeholder="粘贴文本" placeholderTextColor={palette.inkSoft} value={textContent} onChangeText={setTextContent} multiline textAlignVertical="top" />
             </View>
           ) : null}
 
-          {config.allow.textFiles ? (
+          {!isVisualMode && config.allow.textFiles ? (
             <View style={styles.sectionCard}>
-              <SectionHeader
-                title="文本附件"
-                count={textFiles.length}
-                actions={
-                  <Pressable style={({ pressed }) => [styles.addButton, pressed && styles.buttonPressed]} onPress={() => void pickDocumentsForSlot("text", setTextFiles)}>
-                    <MaterialCommunityIcons name="plus" size={16} color={palette.accentStrong} />
-                    <Text style={styles.addButtonText}>添加</Text>
-                  </Pressable>
-                }
-              />
+              <SectionHeader title="文本附件" count={textFiles.length} actions={<Pressable style={({ pressed }) => [styles.addButton, pressed && styles.buttonPressed]} onPress={() => void pickDocumentsForSlot("text", setTextFiles)}><MaterialCommunityIcons name="plus" size={16} color={palette.accentStrong} /><Text style={styles.addButtonText}>添加</Text></Pressable>} />
               <PreviewGrid items={textFiles} onRemove={(key) => setTextFiles((prev) => prev.filter((item) => item.key !== key))} />
             </View>
           ) : null}
 
-          {config.allow.image ? (
+          {!isVisualMode && config.allow.image ? (
             <View style={styles.sectionCard}>
-              <SectionHeader
-                title="图片"
-                count={imageFiles.length}
-                actions={
-                  <Pressable style={({ pressed }) => [styles.addButton, pressed && styles.buttonPressed]} onPress={() => void pickImages()}>
-                    <MaterialCommunityIcons name="image-plus-outline" size={16} color={palette.accentStrong} />
-                    <Text style={styles.addButtonText}>相册</Text>
-                  </Pressable>
-                }
-              />
+              <SectionHeader title="图片" count={imageFiles.length} actions={<Pressable style={({ pressed }) => [styles.addButton, pressed && styles.buttonPressed]} onPress={() => void pickImages()}><MaterialCommunityIcons name="image-plus-outline" size={16} color={palette.accentStrong} /><Text style={styles.addButtonText}>相册</Text></Pressable>} />
               <PreviewGrid items={imageFiles} onRemove={(key) => setImageFiles((prev) => prev.filter((item) => item.key !== key))} />
             </View>
           ) : null}
 
           {config.allow.video ? (
             <View style={styles.sectionCard}>
-              <SectionHeader
-                title="视频"
-                count={videoFiles.length}
-                actions={
-                  <View style={styles.inlineButtonRow}>
-                    <Pressable style={({ pressed }) => [styles.addButton, pressed && styles.buttonPressed]} onPress={() => void pickVideos()}>
-                      <MaterialCommunityIcons name="video-plus-outline" size={16} color={palette.accentStrong} />
-                      <Text style={styles.addButtonText}>相册</Text>
-                    </Pressable>
-                    <Pressable style={({ pressed }) => [styles.addButton, pressed && styles.buttonPressed]} onPress={() => void pickDocumentsForSlot("video", setVideoFiles)}>
-                      <MaterialCommunityIcons name="folder-plus-outline" size={16} color={palette.accentStrong} />
-                      <Text style={styles.addButtonText}>文件</Text>
-                    </Pressable>
-                  </View>
-                }
-              />
+              <SectionHeader title="视频" count={videoFiles.length} actions={<View style={styles.inlineButtonRow}><Pressable style={({ pressed }) => [styles.addButton, pressed && styles.buttonPressed]} onPress={() => void pickVideos()}><MaterialCommunityIcons name="video-plus-outline" size={16} color={palette.accentStrong} /><Text style={styles.addButtonText}>相册</Text></Pressable><Pressable style={({ pressed }) => [styles.addButton, pressed && styles.buttonPressed]} onPress={() => void pickDocumentsForSlot("video", setVideoFiles)}><MaterialCommunityIcons name="folder-plus-outline" size={16} color={palette.accentStrong} /><Text style={styles.addButtonText}>文件</Text></Pressable></View>} />
               <PreviewGrid items={videoFiles} onRemove={(key) => setVideoFiles((prev) => prev.filter((item) => item.key !== key))} />
             </View>
           ) : null}
 
           {config.allow.audio ? (
             <View style={styles.sectionCard}>
-              <SectionHeader
-                title="音频"
-                count={audioFiles.length}
-                actions={
-                  <Pressable style={({ pressed }) => [styles.addButton, pressed && styles.buttonPressed]} onPress={() => void pickDocumentsForSlot("audio", setAudioFiles)}>
-                    <MaterialCommunityIcons name="microphone-plus" size={16} color={palette.accentStrong} />
-                    <Text style={styles.addButtonText}>添加</Text>
-                  </Pressable>
-                }
-              />
+              <SectionHeader title="音频" count={audioFiles.length} actions={<Pressable style={({ pressed }) => [styles.addButton, pressed && styles.buttonPressed]} onPress={() => void pickDocumentsForSlot("audio", setAudioFiles)}><MaterialCommunityIcons name="microphone-plus" size={16} color={palette.accentStrong} /><Text style={styles.addButtonText}>添加</Text></Pressable>} />
               <PreviewGrid items={audioFiles} onRemove={(key) => setAudioFiles((prev) => prev.filter((item) => item.key !== key))} />
             </View>
           ) : null}
 
-          <View style={styles.commandCard}>
-            <View style={styles.commandStatsRow}>
-              <CountPill label="文本" value={textContent.trim() ? 1 : 0} />
-              <CountPill label="附件" value={textFiles.length + audioFiles.length + imageFiles.length + videoFiles.length} />
-              <CountPill label="材料" value={materialCount} />
-            </View>
-            <Pressable
-              style={({ pressed }) => [styles.submitButton, pressed && !submitting && styles.buttonPressed, (!hasPayload || submitting) && styles.submitDisabled]}
-              onPress={() => void handleSubmit()}
-              disabled={!hasPayload || submitting}
-            >
-              <Text style={styles.submitButtonText}>{submitting ? "提交中" : "开始检测"}</Text>
+          <View style={[styles.commandCard, isVisualMode && styles.visualCommandCard]}>
+            {isVisualMode ? (
+              <View style={styles.visualCommandCopy}>
+                <Text style={styles.visualCommandTitle}>{imageFiles.length > 0 ? `已准备 ${imageFiles.length} 张图片` : "请先添加待识别图片"}</Text>
+                <Text style={styles.visualCommandDescription}>提交后将展示检测进度、识别结果、相似图证据与风险建议。</Text>
+              </View>
+            ) : (
+              <View style={styles.commandStatsRow}>
+                <CountPill label="文本" value={textContent.trim() ? 1 : 0} />
+                <CountPill label="附件" value={textFiles.length + audioFiles.length + imageFiles.length + videoFiles.length} />
+                <CountPill label="材料" value={materialCount} />
+              </View>
+            )}
+            <Pressable style={({ pressed }) => [styles.submitButton, pressed && !submitting && styles.buttonPressed, (!hasPayload || submitting) && styles.submitDisabled]} onPress={() => void handleSubmit()} disabled={!hasPayload || submitting}>
+              <Text style={styles.submitButtonText}>{submitButtonLabel}</Text>
               <MaterialCommunityIcons name="arrow-right" size={16} color={palette.inkInverse} />
             </Pressable>
           </View>
@@ -568,6 +511,7 @@ export function DetectionModeScreen({ mode }: { mode: DetectionMode }) {
             <>
               <DetectionResultCard result={currentResult} job={activeJob} onOpenDetail={activeSubmissionId ? openDetail : undefined} onRerun={activeSubmissionId ? handleRerun : undefined} />
               <ReasoningGraphCard result={currentResult} />
+              <SimilarImageGalleryCard items={extractSimilarImages(currentResult.result_detail)} />
               {currentResult.retrieved_evidence.length ? <EvidenceListCard title="风险参照" items={currentResult.retrieved_evidence} tone="black" /> : null}
               {currentResult.counter_evidence.length ? <EvidenceListCard title="安全参照" items={currentResult.counter_evidence} tone="white" /> : null}
               {currentResult.advice.length ? (
@@ -594,256 +538,69 @@ export function DetectionModeScreen({ mode }: { mode: DetectionMode }) {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: palette.background },
   safeArea: { flex: 1 },
-  backgroundOrbTop: {
-    position: "absolute",
-    top: -92,
-    left: -34,
-    width: 220,
-    height: 220,
-    borderRadius: 999,
-    backgroundColor: "rgba(117, 167, 255, 0.14)",
-  },
-  backgroundOrbBottom: {
-    position: "absolute",
-    right: -74,
-    bottom: 160,
-    width: 230,
-    height: 230,
-    borderRadius: 999,
-    backgroundColor: "rgba(196, 218, 255, 0.18)",
-  },
+  backgroundOrbTop: { position: "absolute", top: -92, left: -34, width: 220, height: 220, borderRadius: 999, backgroundColor: "rgba(117, 167, 255, 0.14)" },
+  backgroundOrbBottom: { position: "absolute", right: -74, bottom: 160, width: 230, height: 230, borderRadius: 999, backgroundColor: "rgba(196, 218, 255, 0.18)" },
   content: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 28, gap: 16 },
-  heroCard: {
-    borderRadius: radius.xl,
-    backgroundColor: palette.surface,
-    borderWidth: 1,
-    borderColor: palette.line,
-    paddingHorizontal: 18,
-    paddingVertical: 18,
-    gap: 14,
-    ...panelShadow,
-  },
+  heroCard: { borderRadius: radius.xl, backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.line, paddingHorizontal: 18, paddingVertical: 18, gap: 14, ...panelShadow },
   heroRow: { flexDirection: "row", gap: 14, alignItems: "center" },
-  heroIconWrap: {
-    width: 54,
-    height: 54,
-    borderRadius: 18,
-    backgroundColor: palette.accentSoft,
-    alignItems: "center",
-    justifyContent: "center",
-  },
+  heroIconWrap: { width: 54, height: 54, borderRadius: 18, backgroundColor: palette.accentSoft, alignItems: "center", justifyContent: "center" },
   heroCopy: { flex: 1, gap: 8 },
-  heroTitle: {
-    color: palette.ink,
-    fontSize: 24,
-    lineHeight: 30,
-    fontWeight: "900",
-    fontFamily: fontFamily.display,
-  },
+  heroTitle: { color: palette.ink, fontSize: 24, lineHeight: 30, fontWeight: "900", fontFamily: fontFamily.display },
   heroTagRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  heroTag: {
-    borderRadius: radius.pill,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    backgroundColor: palette.surfaceSoft,
-  },
-  heroTagText: {
-    color: palette.accentStrong,
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: "800",
-    fontFamily: fontFamily.body,
-  },
+  heroTag: { borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 7, backgroundColor: palette.surfaceSoft },
+  heroTagText: { color: palette.accentStrong, fontSize: 11, lineHeight: 14, fontWeight: "800", fontFamily: fontFamily.body },
   heroMetricRow: { flexDirection: "row", gap: 10 },
-  countPill: {
-    flex: 1,
-    borderRadius: radius.md,
-    backgroundColor: palette.surfaceSoft,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    gap: 4,
-  },
+  heroNarrative: { gap: 12 },
+  heroDescription: { color: palette.inkSoft, fontSize: 14, lineHeight: 21, fontFamily: fontFamily.body },
+  heroFeatureRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  heroFeatureChip: { borderRadius: radius.pill, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: palette.surfaceSoft, flexDirection: "row", alignItems: "center", gap: 6 },
+  heroFeatureText: { color: palette.ink, fontSize: 12, lineHeight: 16, fontWeight: "700", fontFamily: fontFamily.body },
+  countPill: { flex: 1, borderRadius: radius.md, backgroundColor: palette.surfaceSoft, paddingHorizontal: 12, paddingVertical: 12, gap: 4 },
   countPillLabel: { color: palette.inkSoft, fontSize: 11, lineHeight: 14, fontFamily: fontFamily.body },
-  countPillValue: {
-    color: palette.ink,
-    fontSize: 16,
-    lineHeight: 22,
-    fontWeight: "900",
-    fontFamily: fontFamily.display,
-  },
-  sectionCard: {
-    borderRadius: radius.lg,
-    backgroundColor: palette.surface,
-    borderWidth: 1,
-    borderColor: palette.line,
-    paddingHorizontal: 16,
-    paddingVertical: 16,
-    gap: 12,
-    ...panelShadow,
-  },
-  sectionHeaderRow: {
-    flexDirection: "row",
-    gap: 12,
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
+  countPillValue: { color: palette.ink, fontSize: 16, lineHeight: 22, fontWeight: "900", fontFamily: fontFamily.display },
+  uploadSpotlightCard: { borderRadius: radius.xl, backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.lineStrong, paddingHorizontal: 16, paddingVertical: 16, gap: 16, ...panelShadow },
+  uploadSpotlightCopy: { gap: 8 },
+  uploadSpotlightEyebrow: { color: palette.accentStrong, fontSize: 11, lineHeight: 14, fontWeight: "800", fontFamily: fontFamily.body, letterSpacing: 0.2 },
+  uploadSpotlightTitle: { color: palette.ink, fontSize: 21, lineHeight: 27, fontWeight: "900", fontFamily: fontFamily.display },
+  uploadSpotlightDescription: { color: palette.inkSoft, fontSize: 14, lineHeight: 21, fontFamily: fontFamily.body },
+  visualActionGrid: { gap: 10 },
+  visualActionButton: { borderRadius: radius.lg, backgroundColor: palette.surfaceSoft, borderWidth: 1, borderColor: palette.line, paddingHorizontal: 14, paddingVertical: 14, gap: 6 },
+  visualActionTitle: { color: palette.ink, fontSize: 15, lineHeight: 20, fontWeight: "800", fontFamily: fontFamily.body },
+  visualActionDescription: { color: palette.inkSoft, fontSize: 12, lineHeight: 18, fontFamily: fontFamily.body },
+  visualSelectionBanner: { borderRadius: radius.lg, backgroundColor: palette.accentSoft, paddingHorizontal: 14, paddingVertical: 12, flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 12 },
+  visualSelectionLabel: { color: palette.inkSoft, fontSize: 12, lineHeight: 16, fontFamily: fontFamily.body },
+  visualSelectionValue: { color: palette.accentStrong, fontSize: 16, lineHeight: 21, fontWeight: "900", fontFamily: fontFamily.display },
+  sectionCard: { borderRadius: radius.lg, backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.line, paddingHorizontal: 16, paddingVertical: 16, gap: 12, ...panelShadow },
+  sectionHeaderRow: { flexDirection: "row", gap: 12, justifyContent: "space-between", alignItems: "center" },
   sectionHeaderCopy: { flexDirection: "row", alignItems: "center", gap: 8 },
-  sectionTitle: {
-    color: palette.ink,
-    fontSize: 17,
-    lineHeight: 22,
-    fontWeight: "900",
-    fontFamily: fontFamily.display,
-  },
-  sectionCount: {
-    minWidth: 26,
-    borderRadius: radius.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    backgroundColor: palette.surfaceSoft,
-    alignItems: "center",
-  },
-  sectionCountText: {
-    color: palette.accentStrong,
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: "800",
-    fontFamily: fontFamily.body,
-  },
-  textArea: {
-    minHeight: 180,
-    borderRadius: radius.md,
-    backgroundColor: palette.surfaceSoft,
-    borderWidth: 1,
-    borderColor: palette.line,
-    paddingHorizontal: 14,
-    paddingVertical: 14,
-    color: palette.ink,
-    fontSize: 14,
-    lineHeight: 21,
-    fontFamily: fontFamily.body,
-  },
+  sectionTitle: { color: palette.ink, fontSize: 17, lineHeight: 22, fontWeight: "900", fontFamily: fontFamily.display },
+  sectionCount: { minWidth: 26, borderRadius: radius.pill, paddingHorizontal: 8, paddingVertical: 4, backgroundColor: palette.surfaceSoft, alignItems: "center" },
+  sectionCountText: { color: palette.accentStrong, fontSize: 11, lineHeight: 14, fontWeight: "800", fontFamily: fontFamily.body },
+  sectionCaption: { color: palette.inkSoft, fontSize: 12, lineHeight: 18, fontFamily: fontFamily.body },
+  textArea: { minHeight: 180, borderRadius: radius.md, backgroundColor: palette.surfaceSoft, borderWidth: 1, borderColor: palette.line, paddingHorizontal: 14, paddingVertical: 14, color: palette.ink, fontSize: 14, lineHeight: 21, fontFamily: fontFamily.body },
   inlineButtonRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  addButton: {
-    minHeight: 38,
-    borderRadius: radius.pill,
-    backgroundColor: palette.accentSoft,
-    paddingHorizontal: 12,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
-  addButtonText: {
-    color: palette.accentStrong,
-    fontSize: 12,
-    lineHeight: 16,
-    fontWeight: "800",
-    fontFamily: fontFamily.body,
-  },
+  addButton: { minHeight: 38, borderRadius: radius.pill, backgroundColor: palette.accentSoft, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", gap: 6 },
+  addButtonText: { color: palette.accentStrong, fontSize: 12, lineHeight: 16, fontWeight: "800", fontFamily: fontFamily.body },
   previewGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
-  previewTile: {
-    width: "48.5%",
-    borderRadius: radius.md,
-    backgroundColor: palette.surfaceSoft,
-    borderWidth: 1,
-    borderColor: palette.line,
-    padding: 10,
-    gap: 8,
-  },
-  previewImage: {
-    width: "100%",
-    aspectRatio: 1.15,
-    borderRadius: radius.md,
-    backgroundColor: palette.backgroundDeep,
-  },
-  previewFile: {
-    width: "100%",
-    aspectRatio: 1.15,
-    borderRadius: radius.md,
-    backgroundColor: palette.backgroundDeep,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  previewName: {
-    color: palette.ink,
-    fontSize: 12,
-    lineHeight: 17,
-    fontFamily: fontFamily.body,
-    paddingRight: 24,
-  },
-  removeChip: {
-    position: "absolute",
-    top: 8,
-    right: 8,
-    width: 24,
-    height: 24,
-    borderRadius: radius.pill,
-    backgroundColor: palette.surface,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    borderColor: palette.line,
-  },
-  emptyTile: {
-    borderRadius: radius.md,
-    backgroundColor: palette.surfaceSoft,
-    borderWidth: 1,
-    borderColor: palette.line,
-    paddingVertical: 18,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  emptyTileText: {
-    color: palette.inkSoft,
-    fontSize: 12,
-    lineHeight: 16,
-    fontWeight: "700",
-    fontFamily: fontFamily.body,
-  },
-  commandCard: {
-    borderRadius: radius.xl,
-    backgroundColor: palette.surface,
-    borderWidth: 1,
-    borderColor: palette.lineStrong,
-    paddingHorizontal: 16,
-    paddingVertical: 16,
-    gap: 14,
-    ...panelShadow,
-  },
+  previewTile: { width: "48.5%", borderRadius: radius.md, backgroundColor: palette.surfaceSoft, borderWidth: 1, borderColor: palette.line, padding: 10, gap: 8 },
+  previewImage: { width: "100%", aspectRatio: 1.15, borderRadius: radius.md, backgroundColor: palette.backgroundDeep },
+  previewFile: { width: "100%", aspectRatio: 1.15, borderRadius: radius.md, backgroundColor: palette.backgroundDeep, alignItems: "center", justifyContent: "center" },
+  previewName: { color: palette.ink, fontSize: 12, lineHeight: 17, fontFamily: fontFamily.body, paddingRight: 24 },
+  removeChip: { position: "absolute", top: 8, right: 8, width: 24, height: 24, borderRadius: radius.pill, backgroundColor: palette.surface, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: palette.line },
+  emptyTile: { borderRadius: radius.md, backgroundColor: palette.surfaceSoft, borderWidth: 1, borderColor: palette.line, paddingVertical: 18, alignItems: "center", justifyContent: "center" },
+  emptyTileText: { color: palette.inkSoft, fontSize: 12, lineHeight: 16, fontWeight: "700", fontFamily: fontFamily.body },
+  commandCard: { borderRadius: radius.xl, backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.lineStrong, paddingHorizontal: 16, paddingVertical: 16, gap: 14, ...panelShadow },
+  visualCommandCard: { gap: 12 },
+  visualCommandCopy: { gap: 6 },
+  visualCommandTitle: { color: palette.ink, fontSize: 16, lineHeight: 22, fontWeight: "900", fontFamily: fontFamily.display },
+  visualCommandDescription: { color: palette.inkSoft, fontSize: 13, lineHeight: 19, fontFamily: fontFamily.body },
   commandStatsRow: { flexDirection: "row", gap: 10 },
-  submitButton: {
-    minHeight: 48,
-    borderRadius: radius.pill,
-    backgroundColor: palette.accentStrong,
-    paddingHorizontal: 18,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-  },
-  submitButtonText: {
-    color: palette.inkInverse,
-    fontSize: 14,
-    lineHeight: 18,
-    fontWeight: "800",
-    fontFamily: fontFamily.body,
-  },
+  submitButton: { minHeight: 48, borderRadius: radius.pill, backgroundColor: palette.accentStrong, paddingHorizontal: 18, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
+  submitButtonText: { color: palette.inkInverse, fontSize: 14, lineHeight: 18, fontWeight: "800", fontFamily: fontFamily.body },
   submitDisabled: { opacity: 0.55 },
   adviceList: { gap: 10 },
   adviceRow: { flexDirection: "row", gap: 10, alignItems: "flex-start" },
-  adviceDot: {
-    width: 8,
-    height: 8,
-    borderRadius: radius.pill,
-    backgroundColor: palette.accentStrong,
-    marginTop: 6,
-  },
-  adviceText: {
-    flex: 1,
-    color: palette.ink,
-    fontSize: 13,
-    lineHeight: 20,
-    fontFamily: fontFamily.body,
-  },
+  adviceDot: { width: 8, height: 8, borderRadius: radius.pill, backgroundColor: palette.accentStrong, marginTop: 6 },
+  adviceText: { flex: 1, color: palette.ink, fontSize: 13, lineHeight: 20, fontFamily: fontFamily.body },
   buttonPressed: { transform: [{ scale: 0.98 }] },
 });

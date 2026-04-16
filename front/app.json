@@ -17,7 +17,7 @@
       },
       "permissions": [
         "android.permission.RECORD_AUDIO",
-        "android.permission.RECORD_AUDIO"
+        "android.permission.CAMERA"
       ],
       "package": "com.anonymous.myapp"
     },
@@ -43,7 +43,8 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "用于从相册选择截图或图片，以便提交反诈检测。"
+          "photosPermission": "Allow access to photos so users can select screenshots or images for anti-fraud detection.",
+          "cameraPermission": "Allow camera access so users can take photos for anti-fraud detection."
         }
       ]
     ],
